@@ -1,0 +1,482 @@
+<?xml version="1.0" encoding="utf-16"?>
+<SerializationRoot xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+    <WorkflowType>0</WorkflowType>
+    <IsTestCase>false</IsTestCase>
+    <UseArgs>true</UseArgs>
+    <ColumnsTableTestData />
+    <RowsTableTestData />
+    <ScriptType>CS</ScriptType>
+    <RootContainer>
+        <ClassName>LTools.Workflow.Elements.WFContainerSequence</ClassName>
+        <AssemblyName>LTools.Workflow, Version=1.0.6.1, Culture=neutral, PublicKeyToken=null</AssemblyName>
+        <Properties>
+        <SerializationItem>
+            <IsListValue>false</IsListValue>
+            <Name>ComponentName</Name>
+            <Value xsi:type="xsd:string">ParseInvoice</Value>
+        </SerializationItem>
+        <SerializationItem>
+            <IsListValue>false</IsListValue>
+            <Name>Annotation</Name>
+            <Value xsi:type="xsd:string">Разбирает текст одного счёта (поля ищутся по меткам, порядок строк не важен), валидирует значения и добавляет строку в таблицу. При ошибке — BusinessRuleException.</Value>
+        </SerializationItem>
+        <SerializationItem>
+            <IsListValue>false</IsListValue>
+            <Name>TextTag</Name>
+        </SerializationItem>
+        <SerializationItem>
+            <IsListValue>false</IsListValue>
+            <Name>Variables</Name>
+            <Value xsi:type="ArrayOfScriptVariable" />
+        </SerializationItem>
+        <SerializationItem>
+            <IsListValue>false</IsListValue>
+            <Name>WaitBefore</Name>
+        </SerializationItem>
+        <SerializationItem>
+            <IsListValue>false</IsListValue>
+            <Name>WaitAfter</Name>
+        </SerializationItem>
+        <SerializationItem>
+            <IsListValue>false</IsListValue>
+            <Name>ComponentID</Name>
+            <Value xmlns:q2="http://microsoft.com/wsdl/types/" xsi:type="q2:guid">a62cface-a9c2-41a7-8d2e-0b0dcdbfa3c8</Value>
+        </SerializationItem>
+        <SerializationItem>
+            <IsListValue>false</IsListValue>
+            <Name>ContinueOnException</Name>
+            <Value xsi:type="xsd:boolean">false</Value>
+        </SerializationItem>
+        <SerializationItem>
+            <IsListValue>false</IsListValue>
+            <Name>PreventLogging</Name>
+            <Value xsi:type="xsd:boolean">false</Value>
+        </SerializationItem>
+        <SerializationItem>
+            <IsListValue>false</IsListValue>
+            <Name>SSSuccess</Name>
+            <Value xsi:type="xsd:boolean">false</Value>
+        </SerializationItem>
+        <SerializationItem>
+            <IsListValue>false</IsListValue>
+            <Name>SSFail</Name>
+            <Value xsi:type="xsd:boolean">false</Value>
+        </SerializationItem>
+        <SerializationItem>
+            <IsListValue>true</IsListValue>
+            <Name>NoCodeProperties</Name>
+            <ListValue />
+        </SerializationItem>
+        <SerializationItem>
+            <IsListValue>false</IsListValue>
+            <Name>NoCodeUsed</Name>
+            <Value xsi:type="xsd:boolean">false</Value>
+        </SerializationItem>
+        <SerializationItem>
+            <IsListValue>false</IsListValue>
+            <Name>IsCollapsed</Name>
+            <Value xsi:type="xsd:boolean">false</Value>
+        </SerializationItem>
+        <SerializationItem>
+            <IsListValue>false</IsListValue>
+            <Name>ShowAnnotation</Name>
+            <Value xsi:type="xsd:boolean">false</Value>
+        </SerializationItem>
+        </Properties>
+        <IsBreakpoint>false</IsBreakpoint>
+        <IsIgnore>false</IsIgnore>
+        <Components>
+            <SerializationComponent>
+                <ClassName>LTools.Workflow.Elements.Script.WFCSScript</ClassName>
+                <AssemblyName>LTools.Workflow, Version=1.0.6.1, Culture=neutral, PublicKeyToken=null</AssemblyName>
+                <Properties>
+                    <SerializationItem>
+                        <IsListValue>false</IsListValue>
+                        <Name>ComponentName</Name>
+                        <Value xsi:type="xsd:string">Извлечение полей счёта (C#)</Value>
+                    </SerializationItem>
+                    <SerializationItem>
+                        <IsListValue>false</IsListValue>
+                        <Name>Message</Name>
+                    </SerializationItem>
+                    <SerializationItem>
+                        <IsListValue>false</IsListValue>
+                        <Name>Script</Name>
+                        <Value xsi:type="xsd:string">// ================================================================
+// Разбор текста одного счёта: извлечение полей по меткам
+// (Bill To / Date / Due Date / PO Number / Total / INVOICE) и
+// добавление строки в таблицу io_dt_Invoices.
+// Поиск НЕ зависит от порядка строк: метки ищутся по всему тексту,
+// значения берутся рядом с меткой (та же строка или соседняя).
+// Каждое поле валидируется; при ошибке — BusinessRuleException
+// с именем файла (обработчик в основном процессе: лог + пропуск).
+// ================================================================
+if (io_dt_Invoices == null)
+{
+    throw new BusinessRuleException("Таблица io_dt_Invoices не передана: " + in_PdfFile);
+}
+if (string.IsNullOrEmpty(in_PdfText))
+{
+    throw new BusinessRuleException("Пустой текст PDF: " + in_PdfFile);
+}
+
+// --- 1. Список непустых строк (в том порядке, в котором пришли) ---
+System.Collections.Generic.List&lt;string&gt; lines = new System.Collections.Generic.List&lt;string&gt;();
+string[] raw = in_PdfText.Replace("\r", "").Split('\n');
+for (int i = 0; i &lt; raw.Length; i++)
+{
+    string s = raw[i].Trim();
+    if (s.Length &gt; 0)
+    {
+        lines.Add(s);
+    }
+}
+if (lines.Count &lt; 10)
+{
+    throw new BusinessRuleException("Слишком мало строк текста, файл не похож на счёт: " + in_PdfFile);
+}
+
+// --- 2. Номера строк-меток (по первому слову строки) ---
+System.Collections.Generic.HashSet&lt;string&gt; labels = new System.Collections.Generic.HashSet&lt;string&gt;();
+labels.Add("INVOICE");
+labels.Add("Bill");
+labels.Add("Due");
+labels.Add("Date");
+labels.Add("PO");
+labels.Add("Balance");
+labels.Add("Item");
+labels.Add("Quantity");
+labels.Add("Rate");
+labels.Add("Amount");
+labels.Add("Subtotal");
+labels.Add("Total");
+labels.Add("Tax");
+labels.Add("Notes");
+labels.Add("Generated");
+System.Collections.Generic.Dictionary&lt;string, int&gt; labelLine = new System.Collections.Generic.Dictionary&lt;string, int&gt;();
+for (int i = 0; i &lt; lines.Count; i++)
+{
+    string s = lines[i];
+    int sp = s.IndexOf(' ');
+    string fw = sp &gt;= 0 ? s.Substring(0, sp) : s;
+    if ((labels.Contains(fw) || fw.StartsWith("#")) &amp;&amp; !labelLine.ContainsKey(fw))
+    {
+        labelLine.Add(fw, i);
+    }
+}
+
+// Смещения для поиска значения: сначала на строке метки, затем
+// по одной строке вверх/вниз, затем по две (в обе стороны).
+int[] offs = new int[] { 0, 1, -1, 2, -2 };
+
+
+// --- 3.1. Владелец счёта: строка рядом с меткой "Bill To" (не метка, выглядит как ФИО) ---
+string owner = null;
+if (!labelLine.ContainsKey("Bill"))
+{
+    throw new BusinessRuleException("Не найдено поле Bill To (владелец счёта): " + in_PdfFile);
+}
+int idxBill = labelLine["Bill"];
+System.Text.RegularExpressions.Regex rePerson = new System.Text.RegularExpressions.Regex(@"^[A-Za-zА-Яа-яЁё«»()\s.,\-]+$");
+for (int d = 1; d &lt;= 6 &amp;&amp; owner == null; d++)
+{
+    int up = idxBill + d;
+    int dn = idxBill - d;
+    if (up &lt; lines.Count &amp;&amp; dn &gt;= 0)
+    {
+        string[] cand = new string[] { lines[up], lines[dn] };
+        for (int k = 0; k &lt; 2 &amp;&amp; owner == null; k++)
+        {
+            string c = cand[k];
+            int sp2 = c.IndexOf(' ');
+            string fw2 = sp2 &gt;= 0 ? c.Substring(0, sp2) : c;
+            if (!labels.Contains(fw2) &amp;&amp; !fw2.StartsWith("#") &amp;&amp; c.Length &gt; 3 &amp;&amp; rePerson.IsMatch(c))
+            {
+                owner = c;
+            }
+        }
+    }
+}
+if (owner == null)
+{
+    throw new BusinessRuleException("Не найдено имя владельца счёта рядом с Bill To: " + in_PdfFile);
+}
+
+// --- 3.2. Компания: строка рядом с меткой "INVOICE" (не метка, не "# N") ---
+string company = null;
+if (!labelLine.ContainsKey("INVOICE"))
+{
+    throw new BusinessRuleException("Не найдена строка INVOICE: " + in_PdfFile);
+}
+int idxInv = labelLine["INVOICE"];
+System.Text.RegularExpressions.Regex reLet = new System.Text.RegularExpressions.Regex(@"[A-Za-zА-Яа-яЁё]");
+for (int d = 1; d &lt;= 6 &amp;&amp; company == null; d++)
+{
+    int up = idxInv + d;
+    int dn = idxInv - d;
+    if (up &lt; lines.Count &amp;&amp; dn &gt;= 0)
+    {
+        string[] cand = new string[] { lines[up], lines[dn] };
+        for (int k = 0; k &lt; 2 &amp;&amp; company == null; k++)
+        {
+            string c = cand[k];
+            int sp2 = c.IndexOf(' ');
+            string fw2 = sp2 &gt;= 0 ? c.Substring(0, sp2) : c;
+            if (!labels.Contains(fw2) &amp;&amp; !fw2.StartsWith("#") &amp;&amp; c.Length &gt;= 2 &amp;&amp; reLet.IsMatch(c))
+            {
+                company = c;
+            }
+        }
+    }
+}
+if (company == null)
+{
+    throw new BusinessRuleException("Не найдено название компании рядом с INVOICE: " + in_PdfFile);
+}
+
+// --- 3.3. Дата счёта (год): строка метки "Date" ---
+if (!labelLine.ContainsKey("Date"))
+{
+    throw new BusinessRuleException("Не найдено поле Date (дата счёта): " + in_PdfFile);
+}
+string dateVal = null;
+int idxDate = labelLine["Date"];
+for (int k = 0; k &lt; offs.Length &amp;&amp; dateVal == null; k++)
+{
+    int li = idxDate + offs[k];
+    if (li &lt; 0 || li &gt;= lines.Count)
+    {
+        continue;
+    }
+    string s = lines[li];
+    int sp = s.IndexOf(' ');
+    string fw = sp &gt;= 0 ? s.Substring(0, sp) : s;
+    if (offs[k] != 0 &amp;&amp; (labels.Contains(fw) || fw.StartsWith("#")))
+    {
+        continue;
+    }
+    string val = s;
+    if (k == 0)
+    {
+        // значение на той же строке после двоеточия: "Date : 2002" -&gt; "2002"
+        int ci = val.IndexOf(':');
+        if (ci &gt; 0)
+        {
+            val = val.Substring(ci + 1).Trim();
+        }
+    }
+    System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(val, @"(\d{4})");
+    if (m.Success)
+    {
+        int year = System.Convert.ToInt32(m.Groups[1].Value);
+        if (year &gt;= 1900 &amp;&amp; year &lt;= 2099)
+        {
+            dateVal = m.Groups[1].Value;
+        }
+    }
+}
+if (dateVal == null)
+{
+    throw new BusinessRuleException("Не найдена дата счёта (год) у метки Date: " + in_PdfFile);
+}
+
+// --- 3.4. Дата погашения: строка метки "Due Date" (дословно, с временем) ---
+if (!labelLine.ContainsKey("Due"))
+{
+    throw new BusinessRuleException("Не найдено поле Due Date (дата погашения): " + in_PdfFile);
+}
+string dueVal = null;
+int idxDue = labelLine["Due"];
+for (int k = 0; k &lt; offs.Length &amp;&amp; dueVal == null; k++)
+{
+    int li = idxDue + offs[k];
+    if (li &lt; 0 || li &gt;= lines.Count)
+    {
+        continue;
+    }
+    string s = lines[li];
+    int sp = s.IndexOf(' ');
+    string fw = sp &gt;= 0 ? s.Substring(0, sp) : s;
+    if (offs[k] != 0 &amp;&amp; (labels.Contains(fw) || fw.StartsWith("#")))
+    {
+        continue;
+    }
+    System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(s, @"(\d{1,2}/\d{1,2}/\d{4}(?: \d{1,2}:\d{2}:\d{2})?)");
+    if (m.Success)
+    {
+        dueVal = m.Groups[1].Value;
+    }
+}
+if (dueVal == null)
+{
+    throw new BusinessRuleException("Не найдена дата погашения у метки Due Date: " + in_PdfFile);
+}
+
+// --- 3.5. Номер счёта (PO Number): число в конце строки метки "PO" ---
+if (!labelLine.ContainsKey("PO"))
+{
+    throw new BusinessRuleException("Не найдено поле PO Number (номер счёта): " + in_PdfFile);
+}
+string poVal = null;
+int idxPO = labelLine["PO"];
+for (int k = 0; k &lt; offs.Length &amp;&amp; poVal == null; k++)
+{
+    int li = idxPO + offs[k];
+    if (li &lt; 0 || li &gt;= lines.Count)
+    {
+        continue;
+    }
+    string s = lines[li];
+    int sp = s.IndexOf(' ');
+    string fw = sp &gt;= 0 ? s.Substring(0, sp) : s;
+    if (offs[k] != 0 &amp;&amp; (labels.Contains(fw) || fw.StartsWith("#")))
+    {
+        continue;
+    }
+    System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(s, @"(\d{1,9})$");
+    if (m.Success)
+    {
+        poVal = m.Groups[1].Value;
+    }
+}
+if (poVal == null)
+{
+    throw new BusinessRuleException("Не найден номер счёта (PO Number): " + in_PdfFile);
+}
+
+// --- 3.6. Сумма (Total, без Subtotal): число "N NNN,NN" в строке метки "Total" ---
+if (!labelLine.ContainsKey("Total"))
+{
+    throw new BusinessRuleException("Не найдено поле Total (сумма): " + in_PdfFile);
+}
+string total = null;
+int idxTotal = labelLine["Total"];
+for (int k = 0; k &lt; offs.Length &amp;&amp; total == null; k++)
+{
+    int li = idxTotal + offs[k];
+    if (li &lt; 0 || li &gt;= lines.Count)
+    {
+        continue;
+    }
+    string s = lines[li];
+    int sp = s.IndexOf(' ');
+    string fw = sp &gt;= 0 ? s.Substring(0, sp) : s;
+    if (offs[k] != 0 &amp;&amp; (labels.Contains(fw) || fw.StartsWith("#")))
+    {
+        continue;
+    }
+    System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(s, @"(\d[\d\s]*,\d{2})");
+    if (m.Success)
+    {
+        string v = m.Groups[1].Value.Replace(" ", "");
+        if (System.Text.RegularExpressions.Regex.IsMatch(v, @"^\d{1,9},\d{2}$"))
+        {
+            total = v;
+        }
+    }
+}
+if (total == null)
+{
+    throw new BusinessRuleException("Не найдена сумма Total: " + in_PdfFile);
+}
+
+// --- 4. Добавление строки в таблицу (порядок столбцов — как при создании) ---
+System.Data.DataRow row = io_dt_Invoices.NewRow();
+row["Компания"] = company;
+row["Владелец счета"] = owner;
+row["Дата счета"] = dateVal;
+row["Дата погашения"] = dueVal;
+row["Номер счета"] = poVal;
+row["Сумма"] = total;
+io_dt_Invoices.Rows.Add(row);</Value>
+                    </SerializationItem>
+                    <SerializationItem>
+                        <IsListValue>false</IsListValue>
+                        <Name>Result</Name>
+                    </SerializationItem>
+                    <SerializationItem>
+                        <IsListValue>false</IsListValue>
+                        <Name>UpdateVars</Name>
+                        <Value xsi:type="xsd:boolean">false</Value>
+                    </SerializationItem>
+                    <SerializationItem>
+                        <IsListValue>false</IsListValue>
+                        <Name>TextTag</Name>
+                    </SerializationItem>
+                    <SerializationItem>
+                        <IsListValue>false</IsListValue>
+                        <Name>ComponentID</Name>
+                        <Value xmlns:q1="http://microsoft.com/wsdl/types/" xsi:type="q1:guid">8ef191b1-7423-49b4-b4e1-a03611b158cb</Value>
+                    </SerializationItem>
+                    <SerializationItem>
+                        <IsListValue>false</IsListValue>
+                        <Name>ContinueOnException</Name>
+                        <Value xsi:type="xsd:boolean">false</Value>
+                    </SerializationItem>
+                    <SerializationItem>
+                        <IsListValue>false</IsListValue>
+                        <Name>PreventLogging</Name>
+                        <Value xsi:type="xsd:boolean">false</Value>
+                    </SerializationItem>
+                    <SerializationItem>
+                        <IsListValue>false</IsListValue>
+                        <Name>SSSuccess</Name>
+                        <Value xsi:type="xsd:boolean">false</Value>
+                    </SerializationItem>
+                    <SerializationItem>
+                        <IsListValue>false</IsListValue>
+                        <Name>SSFail</Name>
+                        <Value xsi:type="xsd:boolean">false</Value>
+                    </SerializationItem>
+                    <SerializationItem>
+                        <IsListValue>true</IsListValue>
+                        <Name>NoCodeProperties</Name>
+                        <ListValue />
+                    </SerializationItem>
+                    <SerializationItem>
+                        <IsListValue>false</IsListValue>
+                        <Name>NoCodeUsed</Name>
+                        <Value xsi:type="xsd:boolean">false</Value>
+                    </SerializationItem>
+                    <SerializationItem>
+                        <IsListValue>false</IsListValue>
+                        <Name>IsCollapsed</Name>
+                        <Value xsi:type="xsd:boolean">false</Value>
+                    </SerializationItem>
+                    <SerializationItem>
+                        <IsListValue>false</IsListValue>
+                        <Name>ShowAnnotation</Name>
+                        <Value xsi:type="xsd:boolean">false</Value>
+                    </SerializationItem>
+                </Properties>
+                <IsBreakpoint>false</IsBreakpoint>
+                <IsIgnore>false</IsIgnore>
+            </SerializationComponent>
+        </Components>
+    </RootContainer>
+    <GlobalVariables />
+    <Arguments>
+        <ScriptVariable>
+            <Name>in_PdfFile</Name>
+            <Group />
+            <Comment>Полный путь к PDF-файлу счёта.</Comment>
+            <DataTypeString>System.String</DataTypeString>
+            <Direction>IN</Direction>
+        </ScriptVariable>
+        <ScriptVariable>
+            <Name>in_PdfText</Name>
+            <Group />
+            <Comment>Текст, извлечённый из PDF-файла счёта.</Comment>
+            <DataTypeString>System.String</DataTypeString>
+            <Direction>IN</Direction>
+        </ScriptVariable>
+        <ScriptVariable>
+            <Name>io_dt_Invoices</Name>
+            <Group />
+            <Comment>Таблица итоговых строк; сюда добавляется строка счёта.</Comment>
+            <DataTypeString>System.Data.DataTable</DataTypeString>
+            <Direction>IN_OUT</Direction>
+        </ScriptVariable>
+    </Arguments>
+    <UseCustomDiagramConnectorFormat>false</UseCustomDiagramConnectorFormat>
+</SerializationRoot>

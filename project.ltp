@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-16"?>
+<LTProjectRoot xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+    <Project>
+        <Name>PdfInvoiceToCsv</Name>
+        <TypeSort>1</TypeSort>
+        <OrchId>0</OrchId>
+    </Project>
+    <RunConfig>Debug</RunConfig>
+    <RobotEdition>Enterprise</RobotEdition>
+</LTProjectRoot>
